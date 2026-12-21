@@ -1,0 +1,68 @@
+# MultiRBX — Multi Akun Roblox + Hemat RAM
+
+Aplikasi Windows kecil (Python murni, tanpa library tambahan) untuk menjalankan banyak akun Roblox dengan ringan:
+
+- **Membuka banyak Roblox sekaligus** (multi-instance), bahkan jika satu Roblox sudah terbuka dari website.
+- **Menyimpan banyak akun** (lewat cookie `.ROBLOSECURITY`) dan meluncurkannya ke game, server tertentu (Job ID), atau private server.
+- **🌙 Mode latar belakang:** jendela Roblox disembunyikan dan berhenti menggambar layar, sehingga GPU hampir nol. Game tetap berjalan.
+- **Anti-AFK:** setiap N menit, menekan tombol di setiap client supaya tidak di-kick karena diam ±20 menit. Ini juga berlaku untuk jendela yang disembunyikan.
+- **Auto-reconnect:** akun yang crash, ter-disconnect, atau ter-kick dibuka ulang otomatis ke game yang sama, tanpa batas percobaan. Jedanya 10 dtk, 30 dtk, 1, 2, 5 menit, lalu setiap 10 menit.
+- **Mengurangi RAM** setiap client, secara manual atau otomatis.
+- **Grafis paling rendah**, **batas FPS** (pengaturan resmi Roblox), dan **prioritas CPU rendah**.
+- **Nama jendela** sesuai akunnya ("namaakun - Roblox").
+
+## Menjalankan
+Butuh [Python 3 untuk Windows](https://www.python.org/downloads/). Saat instalasi, centang **"Add Python to PATH"**. Setelah itu, klik dua kali **`MultiRBX.bat`**, atau jalankan:
+
+```powershell
+py app.py
+```
+
+Tes bagian inti (tidak butuh akun atau Roblox):
+
+```powershell
+py test_core.py
+```
+
+## Cara pakai
+1. **Akun → + Tambah akun (cookie):** tempel cookie `.ROBLOSECURITY`.
+   - Ambil dari jendela Incognito: roblox.com → login → F12 → Application → Cookies → `.ROBLOSECURITY` → klik dua kali Value → Ctrl+A, Ctrl+C.
+   - Setelah itu, tutup jendela Incognito tanpa klik Log Out.
+2. Isi kolom **Game** dengan Place ID atau link game, misalnya `https://www.roblox.com/games/16732694052/Fisch`.
+   - Server tertentu: `16732694052 <job-id>`.
+   - Private server: link yang berisi `?privateServerLinkCode=...`.
+3. Pilih akun, lalu klik **▶ Main (terpilih)** atau **▶▶ Main semua**.
+4. Tab **RAM & Client** menampilkan setiap client. Dari sana Anda bisa mengurangi RAM, menjalankan atau menyembunyikan jendela di latar belakang, atau menampilkannya lagi.
+5. Tab **Pengaturan** berisi anti-AFK, auto-reconnect, grafis rendah, dan batas FPS.
+
+### Catatan anti-AFK & auto-reconnect
+- Roblox hanya menghitung input sungguhan, jadi anti-AFK membawa jendela ke depan sesaat dalam keadaan tak terlihat, menekan tombol, lalu mengembalikan fokus ke jendela Anda. Kalau Anda sedang mengetik atau mengklik, anti-AFK menunggu sampai Anda diam (maksimal 60 detik).
+- Tombol default **Panah Kiri+Kanan** hanya memutar kamera, lalu kamera kembali ke posisi semula. Karakter tidak berpindah.
+- Untuk menutup akun tanpa disambung ulang, pakai tombol **Tutup client** di MultiRBX. Kalau Roblox ditutup lewat tombol ✕-nya sendiri, akun itu dianggap crash dan dibuka lagi.
+- Ban, atau akun yang dibuka di perangkat lain, **tidak** disambung ulang. Begitu juga cookie yang sudah kedaluwarsa.
+
+## Di RDP / VPS
+- Kalau Anda menutup jendela Remote Desktop, Windows menganggap layar mati dan anti-AFK tidak bisa menekan tombol.
+- Solusinya, jalankan **`tetap-aktif-rdp.bat`** (klik kanan → *Run as administrator*) **sebagai ganti** menutup RDP. Koneksi RDP akan terputus, tetapi sesinya tetap aktif. Untuk masuk lagi, sambungkan RDP seperti biasa.
+- Jangan pilih **Sign out**, karena semua Roblox akan ikut tertutup.
+- VPS tanpa GPU sangat terbantu oleh **mode latar belakang + grafis paling rendah**.
+
+## Seberapa besar RAM yang dihemat?
+"Kurangi RAM" memakai `EmptyWorkingSet`, yang memindahkan memori Roblox ke pagefile. Angkanya turun drastis sesaat, lalu naik lagi sebatas yang benar-benar dipakai game.
+
+Contoh pengukuran di Fisch: 537 MB → 80 MB, lalu kembali ke sekitar 550 MB dalam 15 detik. Untuk akun AFK, kombinasi latar belakang, grafis rendah, dan trim otomatis memberi hasil terbaik.
+
+## Keamanan
+- Cookie disimpan terenkripsi dengan **Windows DPAPI** di `%APPDATA%\MultiRBX\accounts.dat`, **di luar folder proyek ini**. File itu hanya bisa dibuka oleh user Windows yang sama di PC yang sama.
+- Aplikasi hanya terhubung ke server resmi Roblox. Tidak ada server lain dan tidak ada telemetri.
+- **Jangan pernah** memberikan cookie atau file `accounts.dat` ke siapa pun.
+- Memakai banyak akun atau AFK otomatis bisa melanggar aturan Roblox atau game. Risiko akun ada di Anda.
+
+## Isi folder
+| File | Isi |
+|---|---|
+| `app.py` | Tampilan (tkinter): tab Akun, RAM & Client, Pengaturan; auto-reconnect & jadwal anti-AFK |
+| `roblox.py` | Akun, cek cookie, auth ticket, peluncuran, sesi, pembaca log disconnect, grafis/FPS |
+| `winapi.py` | Win32: multi-instance, proses, trim RAM, prioritas, jendela latar belakang, input anti-AFK, DPAPI |
+| `tetap-aktif-rdp.bat` | Menjaga sesi RDP tetap aktif setelah diputus |
+| `test_core.py` | Tes bagian inti |

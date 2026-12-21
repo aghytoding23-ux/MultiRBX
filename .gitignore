@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# data akun & cookie tidak pernah masuk repo (aslinya ada di %APPDATA%\MultiRBX)
+accounts.dat
+*.dat
+sessions.json
+settings.json
+*.log
