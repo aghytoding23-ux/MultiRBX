@@ -159,6 +159,68 @@ def test_hide_and_show_window():
     root.destroy()
 
 
+def test_ram_cap_holds_and_releases():
+    import os
+    me = os.getpid()
+    junk = bytearray(250 << 20)
+    try:
+        assert winapi.set_ram_cap(me, 60) and winapi.ram_cap_of(me) == 60
+        for i in range(0, len(junk), 4096):
+            junk[i] = 1
+        ram, commit, _, _ = winapi.process_stats([me])[me]
+        ws, _ = winapi.memory_of(me)
+        assert ws < 70 << 20, ws            # RAM fisik tertahan di batas
+        assert commit > 240 << 20, commit   # tetapi memorinya tetap utuh (dititipkan)
+    finally:
+        assert winapi.set_ram_cap(me, 0)
+    assert winapi.ram_cap_of(me) == 0
+    for i in range(0, len(junk), 4096):
+        junk[i] = 2
+    assert winapi.memory_of(me)[0] > 200 << 20  # setelah dilepas boleh naik lagi
+
+
+def test_prober_finds_floor():
+    import ramcap
+    # client simulasi: aman sampai 150 MB, di bawahnya mulai membaca disk
+    p, t = ramcap.Prober(300, 0), 0
+    while p.result is None and t < 10000:
+        t += 3
+        cap = p.cap if p.phase in ("settle", "measure") else 0
+        hard = 40.0 if 0 < cap < 150 else 1.0
+        p.feed(t, hard, 500.0)
+    assert p.result == 150, p.result
+
+
+def test_ramcap_guard_and_bg_only():
+    import ramcap
+
+    class FakeApi:
+        def __init__(self):
+            self.caps, self.hard = {}, 0
+
+        def process_stats(self, pids):
+            self.hard += 300  # 100 baca disk/dtk pada tick 3 dtk
+            return {p: (50 << 20, 500 << 20, self.hard, self.hard) for p in pids}
+
+        def commit_available(self):
+            return 8 << 30
+
+        def set_ram_cap(self, pid, mb):
+            self.caps[pid] = mb
+            return True
+
+    api = FakeApi()
+    rc = ramcap.RamCap(api)
+    msgs = []
+    for i in range(12):
+        msgs += rc.tick([1, 2], hidden={1}, cap_mb=100, bg_only=True, now=i * 3)
+    assert api.caps.get(2, 0) == 0                 # jendela terlihat tidak dikunci
+    assert api.caps[1] == 150, api.caps     # dilonggarkan 50 MB oleh pengaman
+    assert any("dilonggarkan" in m for m in msgs if isinstance(m, str))
+    rc.release_all()
+    assert api.caps[1] == 0
+
+
 def winapi_exe():
     buf = ctypes.create_unicode_buffer(32768)
     winapi.kernel32.GetModuleFileNameW(None, buf, 32768)

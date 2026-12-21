@@ -9,6 +9,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+import ramcap
 import roblox
 import winapi
 
@@ -21,8 +22,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("MultiRBX — Multi Akun Roblox + Hemat RAM")
-        self.geometry("840x620")
-        self.minsize(760, 560)
+        self.geometry("860x700")
+        self.minsize(780, 640)
         self.events = queue.Queue()
         self.settings = roblox.load_settings()
         self.titled = set()       # pid yang judul jendelanya sudah diganti
@@ -33,6 +34,7 @@ class App(tk.Tk):
         self.logs = roblox.LogWatcher()
         self.last_afk = time.time()
         self.afk_running = False
+        self.ramcap = ramcap.RamCap()
         try:
             self.accounts = roblox.load_accounts()
         except Exception as e:  # file rusak / dibuat user Windows lain
@@ -298,10 +300,11 @@ class App(tk.Tk):
         self.sys_var = tk.StringVar()
         ttk.Label(f, textvariable=self.sys_var, font=("Segoe UI", 10, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
 
-        cols = ("pid", "acc", "mode", "ram", "priv")
+        cols = ("pid", "acc", "mode", "ram", "commit", "cap", "disk")
         self.proc_tree = ttk.Treeview(f, columns=cols, show="headings", selectmode="extended")
-        for c, text, w in zip(cols, ("PID", "Akun", "Jendela", "RAM terpakai (MB)", "Private (MB)"),
-                              (70, 170, 120, 130, 110)):
+        for c, text, w in zip(cols, ("PID", "Akun", "Jendela", "RAM fisik (MB)", "Total (MB)",
+                                     "Kunci", "Baca disk/dtk"),
+                              (60, 140, 115, 100, 85, 70, 95)):
             self.proc_tree.heading(c, text=text)
             self.proc_tree.column(c, width=w, anchor="w")
         self.proc_tree.grid(row=1, column=0, columnspan=4, sticky="nsew", pady=6)
@@ -330,6 +333,24 @@ class App(tk.Tk):
         cb.grid(row=1, column=1, columnspan=2, sticky="w", pady=(6, 0))
         cb.bind("<<ComboboxSelected>>", lambda _e: (self._save_ram_opts(), self._apply_priority()))
 
+        ttk.Label(opt, text="🔒 Kunci RAM fisik per client:").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.cap_var = tk.IntVar(value=self.settings["ram_cap_mb"])
+        sp = ttk.Spinbox(opt, from_=0, to=2000, increment=10, width=6, textvariable=self.cap_var,
+                         command=self._save_ram_opts)
+        sp.grid(row=2, column=1, padx=4, pady=(8, 0))
+        sp.bind("<Return>", lambda _e: self._save_ram_opts())
+        sp.bind("<FocusOut>", lambda _e: self._save_ram_opts())
+        ttk.Label(opt, text="MB  (0 = mati)").grid(row=2, column=2, sticky="w", pady=(8, 0))
+        self.probe_btn = ttk.Button(opt, text="🔍 Cari batas aman otomatis", command=self._toggle_probe)
+        self.probe_btn.grid(row=2, column=3, padx=8, pady=(8, 0))
+        self.cap_bg_var = tk.BooleanVar(value=self.settings["ram_cap_bg_only"])
+        ttk.Checkbutton(opt, text="Kunci hanya client di latar belakang (yang terlihat dibiarkan bebas)",
+                        variable=self.cap_bg_var, command=self._save_ram_opts).grid(row=3, column=0, columnspan=4, sticky="w")
+        self.probe_var = tk.StringVar(value="Baca disk/dtk tinggi = batas terlalu rendah. "
+                                            "Pengaman otomatis melonggarkan kunci jika client terlalu sering membaca disk.")
+        ttk.Label(opt, textvariable=self.probe_var, foreground="gray", wraplength=740,
+                  justify="left").grid(row=4, column=0, columnspan=4, sticky="w")
+
         f.columnconfigure(0, weight=1)
         f.rowconfigure(1, weight=1)
         return f
@@ -341,7 +362,38 @@ class App(tk.Tk):
             pass
         self.settings["auto_trim"] = bool(self.auto_trim.get())
         self.settings["priority"] = self.priority.get()
+        try:
+            cap = int(self.cap_var.get())
+            self.settings["ram_cap_mb"] = 0 if cap <= 0 else max(30, cap)
+        except (tk.TclError, ValueError):
+            pass
+        self.settings["ram_cap_bg_only"] = bool(self.cap_bg_var.get())
+        self.ramcap.relax.clear()
         roblox.save_settings(self.settings)
+
+    def _toggle_probe(self):
+        if self.ramcap.prober:
+            self.ramcap.prober = None
+            self.probe_btn.config(text="🔍 Cari batas aman otomatis")
+            self.probe_var.set("Pencarian dihentikan; kunci kembali ke pengaturan Anda.")
+            return
+        pids = winapi.list_pids()
+        targets = [p for p in pids if p in self._hidden_pids(pids) or not self.settings["ram_cap_bg_only"]]
+        if not targets:
+            return messagebox.showinfo(
+                "MultiRBX", "Belum ada client di latar belakang.\nJalankan akun AFK lalu klik "
+                            "'🌙 Jalankan di latar belakang' dulu, baru cari batas aman.")
+        if not messagebox.askyesno(
+                "Cari batas aman", f"MultiRBX akan menurunkan kunci RAM {len(targets)} client sedikit demi sedikit "
+                "sambil mengukur seberapa sering mereka membaca disk.\n\nButuh sekitar 10–20 menit. "
+                "Biarkan akun tetap AFK selama pengukuran. Mulai?"):
+            return
+        self.ramcap.start_probe(targets, time.time())
+        self.probe_btn.config(text="⏹ Hentikan pencarian")
+
+    @staticmethod
+    def _hidden_pids(pids):
+        return {p for p in pids if not winapi.windows_of([p]) and winapi.hidden_count([p])}
 
     def _apply_priority(self, pids=None):
         cls = winapi.PRIORITY.get(self.priority.get())
@@ -391,26 +443,56 @@ class App(tk.Tk):
                 winapi.terminate(p)
             self.after(500, self._refresh_procs)
 
+    def _update_caps(self):
+        """Terapkan kunci RAM + pengaman; jalan setiap 3 detik."""
+        pids = winapi.list_pids()
+        msgs = self.ramcap.tick(pids, self._hidden_pids(pids), int(self.settings.get("ram_cap_mb", 0)),
+                                bool(self.settings.get("ram_cap_bg_only", True)), time.time())
+        for m in msgs:
+            if isinstance(m, tuple):  # ("probe_done", hasil)
+                result = m[1]
+                self.probe_btn.config(text="🔍 Cari batas aman otomatis")
+                if result is None:
+                    self.probe_var.set("Pencarian berhenti: tidak ada client di latar belakang.")
+                elif result == 0:
+                    self.probe_var.set("Hasil: PC ini sudah membaca disk berlebihan bahkan di batas tertinggi. "
+                                       "Kunci RAM tidak disarankan; biarkan 0.")
+                else:
+                    self.settings["ram_cap_mb"] = result
+                    self.cap_var.set(result)
+                    roblox.save_settings(self.settings)
+                    self.probe_var.set(f"Hasil: batas aman di PC ini ±{result} MB per client. "
+                                       "Sudah diterapkan; pengaman tetap mengawasi.")
+                self.status.set(self.probe_var.get())
+            else:
+                self.status.set(m)
+        if self.ramcap.prober:
+            self.probe_var.set(self.ramcap.prober.status(time.time()))
+
     def _refresh_procs(self):
         pids = winapi.list_pids()
         sel = set(self.proc_tree.selection())
         self.proc_tree.delete(*self.proc_tree.get_children())
         total = 0
+        stats = self.ramcap.stats if self.ramcap.stats else winapi.process_stats(pids)
         for pid in pids:
-            mem = winapi.memory_of(pid) or (0, 0)
-            total += mem[0]
+            ram, commit, _, _ = stats.get(pid, (0, 0, 0, 0))
+            total += ram
             if winapi.windows_of([pid]):
                 mode = "Terlihat"
             elif winapi.hidden_count([pid]):
                 mode = "🌙 Latar belakang"
             else:
                 mode = "Memuat…"
+            cap = self.ramcap.applied.get(pid, 0)
+            disk = self.ramcap.rates.get(pid)
             self.proc_tree.insert("", "end", iid=str(pid), values=(
-                pid, self.pid_owner.get(pid, "?"), mode, f"{mem[0] / MB:,.0f}", f"{mem[1] / MB:,.0f}"))
+                pid, self.pid_owner.get(pid, "?"), mode, f"{ram / MB:,.0f}", f"{commit / MB:,.0f}",
+                f"{cap} MB" if cap else "—", f"{disk[0]:.1f}" if disk else "…"))
         self.proc_tree.selection_set([i for i in sel if self.proc_tree.exists(i)])
         tot, avail, load = winapi.system_memory()
         self.sys_var.set(f"RAM PC: {(tot - avail) / MB / 1024:.1f} / {tot / MB / 1024:.1f} GB ({load}%)   •   "
-                         f"{len(pids)} client Roblox memakai {total / MB:,.0f} MB")
+                         f"{len(pids)} client Roblox memakai {total / MB:,.0f} MB RAM fisik")
         self.titled &= set(pids)
         for pid, name in self.pid_owner.items():  # beri nama jendela: "akun - Roblox"
             if pid not in self.titled and winapi.windows_of([pid]):
@@ -585,6 +667,7 @@ class App(tk.Tk):
         self.after(200, self._pump)
 
     def _tick(self):
+        self._update_caps()
         self._refresh_procs()
         self._watch()
         self._anti_afk_due()
@@ -600,6 +683,7 @@ class App(tk.Tk):
                           "kurangi RAM otomatis akan berhenti. Keluar?"):
             return
         winapi.show_windows(pids)  # jangan tinggalkan jendela tersembunyi tanpa cara membukanya
+        self.ramcap.release_all()  # tanpa pengaman, kunci RAM tidak boleh tertinggal
         self.destroy()
 
 

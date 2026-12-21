@@ -48,6 +48,8 @@ DEFAULT_SETTINGS = {
     "anti_afk_minutes": 10,
     "anti_afk_key": "Panah Kiri+Kanan (putar kamera)",
     "auto_reconnect": True,
+    "ram_cap_mb": 0,
+    "ram_cap_bg_only": True,
 }
 
 

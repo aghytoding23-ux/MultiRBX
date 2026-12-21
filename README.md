@@ -8,6 +8,7 @@ Aplikasi Windows kecil (Python murni, tanpa library tambahan) untuk menjalankan 
 - **Anti-AFK:** setiap N menit, menekan tombol di setiap client supaya tidak di-kick karena diam ±20 menit. Ini juga berlaku untuk jendela yang disembunyikan.
 - **Auto-reconnect:** akun yang crash, ter-disconnect, atau ter-kick dibuka ulang otomatis ke game yang sama, tanpa batas percobaan. Jedanya 10 dtk, 30 dtk, 1, 2, 5 menit, lalu setiap 10 menit.
 - **Mengurangi RAM** setiap client, secara manual atau otomatis.
+- **🔒 Kunci RAM per client:** batas keras RAM fisik untuk client di latar belakang, dengan **pencari batas aman otomatis** dan pengaman yang melonggarkan kunci jika client terlalu sering membaca disk.
 - **Grafis paling rendah**, **batas FPS** (pengaturan resmi Roblox), dan **prioritas CPU rendah**.
 - **Nama jendela** sesuai akunnya ("namaakun - Roblox").
 
@@ -52,6 +53,15 @@ py test_core.py
 
 Contoh pengukuran di Fisch: 537 MB → 80 MB, lalu kembali ke sekitar 550 MB dalam 15 detik. Untuk akun AFK, kombinasi latar belakang, grafis rendah, dan trim otomatis memberi hasil terbaik.
 
+### 🔒 Kunci RAM
+Kunci RAM memakai `SetProcessWorkingSetSizeEx` dengan batas keras: Windows tidak memberi client lebih dari N MB RAM fisik, selamanya. Roblox tidak dimodifikasi.
+
+- **Total memori game tidak berkurang.** Kolom *Total (MB)* tetap sekitar 500 MB; sisanya dititipkan di daftar standby atau pagefile. Pastikan pagefile cukup besar.
+- **Batas terlalu rendah = lag.** Kolom *Baca disk/dtk* menunjukkan seberapa sering client harus membaca memori dari disk. Angka tinggi terus-menerus berarti batasnya terlalu rendah.
+- **🔍 Cari batas aman otomatis:** menurunkan kunci 50 MB demi 50 MB (mulai dari pemakaian sekarang, maksimal 400 MB), mengukur baca disk tiap langkah, lalu memilih batas terendah yang belum membuat client "thrashing". Butuh 10–20 menit; biarkan akun AFK selama pengukuran.
+- **Pengaman otomatis:** client yang membaca disk >50×/dtk selama ±30 detik dilonggarkan 50 MB. Jika sisa RAM + pagefile hampir habis, semua kunci dilepas sementara. Kunci juga dilepas saat jendela ditampilkan (bawaan) dan saat MultiRBX ditutup.
+- Paling cocok di SSD. Di HDD, gunakan batas yang lebih longgar.
+
 ## Keamanan
 - Cookie disimpan terenkripsi dengan **Windows DPAPI** di `%APPDATA%\MultiRBX\accounts.dat`, **di luar folder proyek ini**. File itu hanya bisa dibuka oleh user Windows yang sama di PC yang sama.
 - Aplikasi hanya terhubung ke server resmi Roblox. Tidak ada server lain dan tidak ada telemetri.
@@ -63,6 +73,7 @@ Contoh pengukuran di Fisch: 537 MB → 80 MB, lalu kembali ke sekitar 550 MB dal
 |---|---|
 | `app.py` | Tampilan (tkinter): tab Akun, RAM & Client, Pengaturan; auto-reconnect & jadwal anti-AFK |
 | `roblox.py` | Akun, cek cookie, auth ticket, peluncuran, sesi, pembaca log disconnect, grafis/FPS |
-| `winapi.py` | Win32: multi-instance, proses, trim RAM, prioritas, jendela latar belakang, input anti-AFK, DPAPI |
+| `ramcap.py` | Kunci RAM per client, pencari batas aman, pengaman otomatis |
+| `winapi.py` | Win32: multi-instance, proses, trim RAM, kunci RAM, statistik page fault, prioritas, jendela latar belakang, input anti-AFK, DPAPI |
 | `tetap-aktif-rdp.bat` | Menjaga sesi RDP tetap aktif setelah diputus |
 | `test_core.py` | Tes bagian inti |

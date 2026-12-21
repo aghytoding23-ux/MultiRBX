@@ -139,6 +139,90 @@ def terminate(pid):
 kernel32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
 
 
+# ---- kunci RAM (batas keras working set) --------------------------------------
+# Windows dilarang memberi proses lebih dari N MB RAM fisik. Sisanya tetap milik
+# proses (commit), tetapi dititipkan di daftar standby / pagefile. Roblox tidak
+# dimodifikasi: ini aturan kuota bawaan Windows.
+QUOTA_LIMITS_HARDWS_MIN_DISABLE = 0x2
+QUOTA_LIMITS_HARDWS_MAX_ENABLE = 0x4
+QUOTA_LIMITS_HARDWS_MAX_DISABLE = 0x8
+kernel32.SetProcessWorkingSetSizeEx.argtypes = [wt.HANDLE, ctypes.c_size_t, ctypes.c_size_t, wt.DWORD]
+kernel32.GetProcessWorkingSetSizeEx.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_size_t),
+                                                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(wt.DWORD)]
+
+
+def set_ram_cap(pid, mb):
+    """Kunci RAM fisik proses ke `mb` MB. mb <= 0 melepas kunci."""
+    h = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return False
+    try:
+        if mb and mb > 0:
+            flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE
+            return bool(kernel32.SetProcessWorkingSetSizeEx(h, 1 << 20, int(mb) << 20, flags))
+        flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE
+        return bool(kernel32.SetProcessWorkingSetSizeEx(h, 1 << 20, 8192 << 20, flags))
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def ram_cap_of(pid):
+    """Batas keras yang sedang berlaku (MB), atau 0 jika tidak dikunci."""
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return 0
+    try:
+        lo, hi, flags = ctypes.c_size_t(), ctypes.c_size_t(), wt.DWORD()
+        if not kernel32.GetProcessWorkingSetSizeEx(h, ctypes.byref(lo), ctypes.byref(hi), ctypes.byref(flags)):
+            return 0
+        return hi.value >> 20 if flags.value & QUOTA_LIMITS_HARDWS_MAX_ENABLE else 0
+    finally:
+        kernel32.CloseHandle(h)
+
+
+_SYSTEM_PROCESS_INFORMATION = 5
+
+
+def process_stats(pids):
+    """Statistik per proses dari kernel: {pid: (ram_fisik_private, commit, hard_faults, total_faults)}.
+
+    ram_fisik_private = angka 'Memory' di Task Manager; hard_faults = berapa kali
+    memori harus dibaca dari disk (pagefile) sejak proses dimulai."""
+    want = set(pids)
+    size = 1 << 20
+    while size <= 64 << 20:
+        buf = ctypes.create_string_buffer(size)
+        need = ctypes.c_ulong(0)
+        st = ntdll.NtQuerySystemInformation(_SYSTEM_PROCESS_INFORMATION, buf, size, ctypes.byref(need))
+        if st == _STATUS_INFO_LENGTH_MISMATCH:
+            size = max(size * 2, need.value + 65536)
+            continue
+        if st < 0:
+            return {}
+        out, off, raw = {}, 0, buf.raw
+        while True:
+            nxt = struct.unpack_from("<I", raw, off)[0]
+            pid = struct.unpack_from("<Q", raw, off + 80)[0]
+            if pid in want:
+                ws_private = struct.unpack_from("<q", raw, off + 8)[0]
+                hard = struct.unpack_from("<I", raw, off + 16)[0]
+                faults = struct.unpack_from("<I", raw, off + 128)[0]
+                commit = struct.unpack_from("<Q", raw, off + 200)[0]
+                out[pid] = (ws_private, commit, hard, faults)
+            if not nxt:
+                return out
+            off += nxt
+    return {}
+
+
+def commit_available():
+    """Sisa 'commit' sistem (RAM + pagefile yang masih bisa dipakai), dalam byte."""
+    s = MEMORYSTATUSEX()
+    s.dwLength = ctypes.sizeof(s)
+    kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+    return s.ullAvailPageFile
+
+
 def set_priority(pid, priority_class):
     h = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
     if not h:
