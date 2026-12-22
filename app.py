@@ -1,9 +1,10 @@
 """MultiRBX — pengelola multi akun Roblox yang ringan, dengan pengurang RAM.
 
-Jalankan:  py app.py   (atau klik dua kali MultiRBX.bat)
+Jalankan:  py app.py   (atau klik dua kali MultiRBX.bat; di Mac: MultiRBX.command)
 """
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -11,7 +12,14 @@ from tkinter import messagebox, simpledialog, ttk
 
 import ramcap
 import roblox
-import winapi
+
+if sys.platform == "darwin":
+    import macapi as winapi
+else:
+    import winapi
+
+IS_MAC = roblox.IS_MAC
+RAM_CONTROL = winapi.HAS_RAM_CONTROL
 
 MB = 1024 * 1024
 RETRY_DELAYS = [10, 30, 60, 120, 300]   # lalu setiap 10 menit, tanpa batas
@@ -21,7 +29,7 @@ STABLE_AFTER = 300                      # 5 menit di game = koneksi dianggap pul
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("MultiRBX — Multi Akun Roblox + Hemat RAM")
+        self.title("MultiRBX — Multi Akun Roblox" + (" + Hemat RAM" if RAM_CONTROL else ""))
         self.geometry("860x700")
         self.minsize(780, 640)
         self.events = queue.Queue()
@@ -39,9 +47,13 @@ class App(tk.Tk):
             self.accounts = roblox.load_accounts()
         except Exception as e:  # file rusak / dibuat user Windows lain
             messagebox.showerror("MultiRBX", f"Data akun tidak bisa dibuka:\n{e}")
+            if IS_MAC:  # Keychain ditolak: jangan lanjut, nanti daftar akun tertimpa kosong
+                raise SystemExit(1)
             self.accounts = []
 
         mutex_ok = winapi.hold_singleton_mutex()
+        if IS_MAC:
+            winapi.keep_awake()
 
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
@@ -59,6 +71,8 @@ class App(tk.Tk):
         self._refresh_accounts()
         self.after(200, self._pump)
         self.after(500, self._tick)
+        if IS_MAC and self.settings["anti_afk"] and not winapi.can_send_keys():
+            self.after(1000, self._ask_key_permission)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------------------------------------------------------------- Akun
@@ -271,6 +285,14 @@ class App(tk.Tk):
         if overdue >= 0 and (winapi.idle_seconds() >= 3 or overdue > 60):
             self._run_anti_afk()
 
+    def _ask_key_permission(self):
+        """macOS: menekan tombol di aplikasi lain butuh izin Accessibility."""
+        if messagebox.askyesno(
+                "Izin anti-AFK", "Anti-AFK butuh izin Accessibility supaya bisa menekan tombol di Roblox.\n\n"
+                "Buka pengaturannya sekarang? Aktifkan Terminal (atau Python) di daftar itu, "
+                "lalu tutup dan buka lagi MultiRBX."):
+            winapi.request_key_permission()
+
     def _run_anti_afk(self):
         self.afk_running = True
         self.last_afk = time.time()
@@ -279,7 +301,7 @@ class App(tk.Tk):
 
     def _anti_afk_bg(self, keys):
         user_busy = winapi.idle_seconds() < 60
-        front = winapi.user32.GetForegroundWindow()
+        front = winapi.foreground_window()
         results = []
         for pid in winapi.list_pids():
             if user_busy and winapi.main_window(pid) == front:
@@ -290,8 +312,7 @@ class App(tk.Tk):
         blocked = results.count("blocked")
         msg = f"Anti-AFK {time.strftime('%H:%M')}: {ok} client aktif"
         if blocked:
-            msg += (f", {blocked} gagal (layar terkunci / RDP terputus? "
-                    "pakai tetap-aktif-rdp.bat)")
+            msg += f", {blocked} gagal ({winapi.AFK_BLOCKED_HINT})"
         self.events.put(("afk_done", msg))
 
     # ---------------------------------------------------------------- RAM
@@ -311,7 +332,8 @@ class App(tk.Tk):
 
         bar = ttk.Frame(f)
         bar.grid(row=2, column=0, columnspan=4, sticky="w")
-        ttk.Button(bar, text="🧹 Kurangi RAM sekarang", command=lambda: self._trim(manual=True)).pack(side="left")
+        if RAM_CONTROL:
+            ttk.Button(bar, text="🧹 Kurangi RAM sekarang", command=lambda: self._trim(manual=True)).pack(side="left")
         ttk.Button(bar, text="🌙 Jalankan di latar belakang", command=self._hide).pack(side="left", padx=4)
         ttk.Button(bar, text="Tampilkan jendela", command=self._show).pack(side="left")
         ttk.Button(bar, text="Tutup client", command=self._kill_selected).pack(side="left", padx=4)
@@ -351,6 +373,11 @@ class App(tk.Tk):
         ttk.Label(opt, textvariable=self.probe_var, foreground="gray", wraplength=740,
                   justify="left").grid(row=4, column=0, columnspan=4, sticky="w")
 
+        if not RAM_CONTROL:  # sisakan prioritas CPU saja
+            for w in opt.grid_slaves():
+                if int(w.grid_info()["row"]) != 1:
+                    w.grid_remove()
+            self.proc_tree.configure(displaycolumns=("pid", "acc", "mode", "ram", "commit", "disk"))
         f.columnconfigure(0, weight=1)
         f.rowconfigure(1, weight=1)
         return f
@@ -419,13 +446,14 @@ class App(tk.Tk):
 
     def _hide(self):
         n = len(winapi.hide_windows(self._target_pids()))
-        self.status.set(f"{n} jendela Roblox berjalan di latar belakang (tidak menggambar layar)."
+        self.status.set(f"{n} jendela Roblox berjalan di latar belakang."
                         if n else "Tidak ada jendela Roblox yang terlihat.")
         self._refresh_procs()
 
     def _show(self):
         n = winapi.show_windows(self._target_pids())
-        self.status.set(f"{n} jendela dikembalikan ke taskbar (klik di taskbar untuk membukanya).")
+        self.status.set(f"{n} jendela ditampilkan lagi." if IS_MAC else
+                        f"{n} jendela dikembalikan ke taskbar (klik di taskbar untuk membukanya).")
         self._refresh_procs()
 
     def _kill_selected(self):
@@ -446,7 +474,7 @@ class App(tk.Tk):
     def _update_caps(self):
         """Terapkan kunci RAM + pengaman; jalan setiap 3 detik."""
         pids = winapi.list_pids()
-        msgs = self.ramcap.tick(pids, self._hidden_pids(pids), int(self.settings.get("ram_cap_mb", 0)),
+        msgs = self.ramcap.tick(pids, self._hidden_pids(pids), int(self.settings.get("ram_cap_mb", 0)) if RAM_CONTROL else 0,
                                 bool(self.settings.get("ram_cap_bg_only", True)), time.time())
         for m in msgs:
             if isinstance(m, tuple):  # ("probe_done", hasil)
@@ -518,7 +546,7 @@ class App(tk.Tk):
 
         self.bg_var = tk.BooleanVar(value=self.settings["background_after_launch"])
         ttk.Checkbutton(f, text="🌙 Jalankan di latar belakang setelah masuk game "
-                                "(jendela disembunyikan, GPU hampir nol)",
+                                + ("(seperti Cmd+H)" if IS_MAC else "(jendela disembunyikan, GPU hampir nol)"),
                         variable=self.bg_var, command=self._save_general).grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.min_var = tk.BooleanVar(value=self.settings["minimize_after_launch"])
         ttk.Checkbutton(f, text="Jika tidak di latar belakang: minimize jendela setelah masuk",
@@ -558,10 +586,10 @@ class App(tk.Tk):
 
         ttk.Separator(f).grid(row=6, column=0, columnspan=3, sticky="ew", pady=14)
         ttk.Label(f, wraplength=560, justify="left", text=(
-            "Data akun dienkripsi dengan Windows DPAPI: hanya user Windows ini yang bisa membukanya.\n"
+            winapi.STORAGE_NOTE + "\n"
             f"Lokasi data: {roblox.APP_DIR}")).grid(row=7, column=0, columnspan=3, sticky="w")
         ttk.Button(f, text="Buka folder data", command=lambda: (os.makedirs(roblox.APP_DIR, exist_ok=True),
-                                                                os.startfile(roblox.APP_DIR))).grid(row=8, column=0, sticky="w", pady=6)
+                                                                winapi.open_folder(roblox.APP_DIR))).grid(row=8, column=0, sticky="w", pady=6)
         return f
 
     def _save_general(self):
@@ -671,7 +699,7 @@ class App(tk.Tk):
         self._refresh_procs()
         self._watch()
         self._anti_afk_due()
-        if self.auto_trim.get() and time.time() - self.last_trim >= self.settings["trim_interval"]:
+        if RAM_CONTROL and self.auto_trim.get() and time.time() - self.last_trim >= self.settings["trim_interval"]:
             self._trim()
         self.after(3000, self._tick)
 
@@ -679,8 +707,8 @@ class App(tk.Tk):
         pids = winapi.list_pids()
         if pids and not messagebox.askyesno(
                 "Keluar", "Client Roblox masih terbuka dan tetap berjalan.\n"
-                          "Jendela di latar belakang akan dikembalikan ke taskbar, dan\n"
-                          "kurangi RAM otomatis akan berhenti. Keluar?"):
+                          "Jendela di latar belakang akan ditampilkan lagi, dan fitur otomatis\n"
+                          "(anti-AFK, auto-reconnect, hemat RAM) akan berhenti. Keluar?"):
             return
         winapi.show_windows(pids)  # jangan tinggalkan jendela tersembunyi tanpa cara membukanya
         self.ramcap.release_all()  # tanpa pengaman, kunci RAM tidak boleh tertinggal

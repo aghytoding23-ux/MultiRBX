@@ -3,22 +3,37 @@ import json
 import os
 import random
 import re
+import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 
-import winapi
+if sys.platform == "darwin":
+    import macapi as winapi
+else:
+    import winapi
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", "."), "MultiRBX")
+IS_MAC = sys.platform == "darwin"
+
+APP_DIR = winapi.DATA_DIR if IS_MAC else os.path.join(os.environ.get("APPDATA", "."), "MultiRBX")
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.dat")
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MultiRBX/1.0"
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) MultiRBX/1.0" if IS_MAC else
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MultiRBX/1.0")
+# Python dari python.org di Mac belum punya sertifikat; pakai milik sistem.
+_MAC_CERTS = "/etc/ssl/cert.pem"
+SSL_CONTEXT = (ssl.create_default_context(cafile=_MAC_CERTS)
+               if IS_MAC and os.path.isfile(_MAC_CERTS) else None)
 
 
 # ---- penyimpanan --------------------------------------------------------------
 def load_accounts():
+    if IS_MAC:
+        data = winapi.load_secret()
+        return json.loads(data.decode("utf-8")) if data else []
     if not os.path.exists(ACCOUNTS_FILE):
         return []
     with open(ACCOUNTS_FILE, "rb") as f:
@@ -26,6 +41,9 @@ def load_accounts():
 
 
 def save_accounts(accounts):
+    if IS_MAC:
+        winapi.save_secret(json.dumps(accounts).encode("utf-8"))
+        return
     os.makedirs(APP_DIR, exist_ok=True)
     data = winapi.protect(json.dumps(accounts).encode("utf-8"))
     tmp = ACCOUNTS_FILE + ".tmp"
@@ -51,6 +69,8 @@ DEFAULT_SETTINGS = {
     "ram_cap_mb": 0,
     "ram_cap_bg_only": True,
 }
+if IS_MAC:  # belum terbukti Roblox tetap lancar saat disembunyikan di macOS
+    DEFAULT_SETTINGS.update(background_after_launch=False, minimize_after_launch=False)
 
 
 def load_settings():
@@ -89,7 +109,7 @@ def _request(url, cookie, method="GET", body=None, headers=None):
         data = json.dumps(body).encode()
         h["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=h, method=method)
-    return urllib.request.urlopen(req, timeout=20)
+    return urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT)
 
 
 def account_info(cookie):
@@ -189,7 +209,12 @@ def launch(account, target):
             pass
     winapi.prepare_multi_instance()
     ticket = auth_ticket(account["cookie"])
-    os.startfile(launch_url(ticket, target))
+    url = launch_url(ticket, target)
+    if IS_MAC:
+        first = winapi.start_client(url, account["id"], GLOBAL_SETTINGS)
+        before.discard(first)
+    else:
+        os.startfile(url)
     new = set()
     for _ in range(120):  # tunggu sampai 60 detik
         time.sleep(0.5)
@@ -226,7 +251,7 @@ def save_sessions(sessions):
 
 
 # ---- deteksi disconnect dari log Roblox ----------------------------------------
-LOG_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "logs")
+LOG_DIR = winapi.LOG_DIR if IS_MAC else os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "logs")
 _USERID = re.compile(r"userid:(\d+)")
 _DISCONNECT = re.compile(r"Client has been disconnected with reason: ([^\r\n]*)|"
                          r"Lost connection with reason : ([^\r\n]*)|"
@@ -237,7 +262,7 @@ _DISCONNECT = re.compile(r"Client has been disconnected with reason: ([^\r\n]*)|
 class LogWatcher:
     """Membaca log client Roblox sedikit demi sedikit dan mencatat disconnect per akun."""
 
-    def __init__(self, log_dir=LOG_DIR):
+    def __init__(self, log_dir=None):
         self.log_dir = log_dir
         self.cursor = {}   # path -> offset
         self.owner = {}    # path -> user id
@@ -246,14 +271,20 @@ class LogWatcher:
     def poll(self):
         """Mengembalikan daftar (user_id, alasan) disconnect baru sejak poll sebelumnya."""
         found = []
-        try:
-            names = os.listdir(self.log_dir)
-        except OSError:
-            return found
-        for name in names:
+        if self.log_dir:
+            dirs = [self.log_dir]
+        else:
+            dirs = winapi.log_dirs() if IS_MAC else [LOG_DIR]
+        paths = []
+        for d in dirs:
+            try:
+                paths += [os.path.join(d, n) for n in os.listdir(d)]
+            except OSError:
+                continue
+        for path in paths:
+            name = os.path.basename(path)
             if "_Player_" not in name or "CrashHandler" in name or not name.endswith(".log"):
                 continue
-            path = os.path.join(self.log_dir, name)
             try:
                 st = os.stat(path)
             except OSError:
@@ -262,7 +293,9 @@ class LogWatcher:
                 if st.st_mtime < time.time() - 86400:      # log lebih dari sehari: abaikan
                     self.cursor[path] = float("inf")
                     continue
-                if st.st_ctime >= self.started - 5:       # log baru: baca dari awal
+                # di macOS st_ctime = waktu diubah; waktu dibuat ada di st_birthtime
+                created = getattr(st, "st_birthtime", st.st_ctime)
+                if created >= self.started - 5:           # log baru: baca dari awal
                     self.cursor[path] = 0
                 else:                                     # log lama: cukup cari pemiliknya
                     self.cursor[path] = st.st_size
@@ -301,7 +334,9 @@ def is_permanent(reason):
 
 
 # ---- grafis rendah (GlobalBasicSettings_13.xml) -----------------------------
-GLOBAL_SETTINGS = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "GlobalBasicSettings_13.xml")
+GLOBAL_SETTINGS = os.path.join(
+    winapi.ROBLOX_DIR if IS_MAC else os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox"),
+    "GlobalBasicSettings_13.xml")
 GLOBAL_BACKUP = GLOBAL_SETTINGS + ".multirbx-backup"
 
 LOW_GRAPHICS = [("int", "GraphicsQualityLevel", "1"), ("token", "SavedQualityLevel", "1"),

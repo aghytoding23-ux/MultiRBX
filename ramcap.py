@@ -6,7 +6,12 @@ Istilah:
   fault/s       = semua page fault (termasuk yang ringan dari daftar standby di RAM).
                   Sangat tinggi = CPU sibuk memindah memori.
 """
-import winapi
+import sys
+
+if sys.platform == "darwin":
+    import macapi as winapi
+else:
+    import winapi
 
 GUARD_HARD_PER_SEC = 50      # client terkunci yang membaca disk lebih dari ini...
 GUARD_TICKS = 10             # ...selama 10 pemeriksaan berturut-turut (±30 dtk) dilonggarkan

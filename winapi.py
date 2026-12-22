@@ -12,6 +12,9 @@ crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 ROBLOX_EXE = "robloxplayerbeta.exe"
+HAS_RAM_CONTROL = True
+AFK_BLOCKED_HINT = "layar terkunci / RDP terputus? pakai tetap-aktif-rdp.bat"
+STORAGE_NOTE = "Data akun dienkripsi dengan Windows DPAPI: hanya user Windows ini yang bisa membukanya."
 
 # ---- konstanta Win32 ---------------------------------------------------------
 PROCESS_QUERY_INFORMATION = 0x0400
@@ -438,6 +441,15 @@ def anti_afk_tap(pid, keys, hold=0.08):
             _nudge_mouse()
             user32.SetForegroundWindow(prev)
     return "ok" if ok else "blocked"
+
+
+def foreground_window():
+    return user32.GetForegroundWindow()
+
+
+def open_folder(path):
+    import os
+    os.startfile(path)
 
 
 def set_window_title(pid, title):

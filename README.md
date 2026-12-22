@@ -1,6 +1,6 @@
 # MultiRBX — Multi Akun Roblox + Hemat RAM
 
-Aplikasi Windows kecil (Python murni, tanpa library tambahan) untuk menjalankan banyak akun Roblox dengan ringan:
+Aplikasi kecil untuk **Windows** dan **macOS (eksperimental, [lihat di bawah](#macos-eksperimental))** (Python murni, tanpa library tambahan) untuk menjalankan banyak akun Roblox dengan ringan:
 
 - **Membuka banyak Roblox sekaligus** (multi-instance), bahkan jika satu Roblox sudah terbuka dari website.
 - **Menyimpan banyak akun** (lewat cookie `.ROBLOSECURITY`) dan meluncurkannya ke game, server tertentu (Job ID), atau private server.
@@ -42,6 +42,31 @@ py test_core.py
 - Untuk menutup akun tanpa disambung ulang, pakai tombol **Tutup client** di MultiRBX. Kalau Roblox ditutup lewat tombol ✕-nya sendiri, akun itu dianggap crash dan dibuka lagi.
 - Ban, atau akun yang dibuka di perangkat lain, **tidak** disambung ulang. Begitu juga cookie yang sudah kedaluwarsa.
 
+## macOS (eksperimental)
+Versi Mac belum diuji dengan Roblox dan akun sungguhan. Laporkan masalah lewat Issues.
+
+**Memasang:**
+1. Instal Roblox dari roblox.com, lalu buka sekali.
+2. Instal Python 3 dari [python.org](https://www.python.org/downloads/macos/). Python bawaan macOS tidak cocok karena Tk-nya terlalu lama.
+3. Unduh proyek ini (**Code → Download ZIP**), ekstrak, lalu klik dua kali **`MultiRBX.command`**.
+4. Kalau macOS memblokirnya: **System Settings → Privacy & Security → Open Anyway**. Alternatifnya, buka Terminal, ketik `cd ` lalu seret foldernya ke Terminal, tekan Enter, dan jalankan `python3 app.py`.
+5. Untuk anti-AFK, aktifkan **Terminal** di **Privacy & Security → Accessibility**, lalu buka ulang MultiRBX.
+6. Kalau muncul permintaan Keychain, pilih **Always Allow**. Di situlah data akun disimpan.
+
+**Bedanya dengan Windows:**
+| Fitur | macOS |
+|---|---|
+| Multi akun, auto-reconnect, grafis rendah, batas FPS | Ada. Setiap akun punya folder profil sendiri supaya login tidak tertukar |
+| Kurangi RAM dan Kunci RAM | **Tidak ada.** macOS tidak menyediakan cara resmi untuk membatasi RAM aplikasi lain |
+| Latar belakang | Seperti Cmd+H. Belum tentu mengurangi beban GPU, jadi bawaannya mati |
+| Anti-AFK | Ada, tetapi jendela Roblox muncul sekejap di depan |
+| Nama jendela sesuai akun | Tidak ada. Lihat tab **RAM & Client** |
+
+- Selama MultiRBX terbuka, Mac tidak tidur sendiri. Menutup layar MacBook tetap bisa memutus semua akun.
+- Folder profil di `~/Library/Application Support/MultiRBX/Profiles` berisi login Roblox. Jangan dibagikan. Folder itu tidak terhapus saat akun dihapus dari daftar.
+- Tes (butuh Xcode Command Line Tools): `python3 test_mac.py`.
+- Cara membuka banyak client mengikuti proyek berlisensi MIT [decypted/roblox-macos-multi-instance](https://github.com/decypted/roblox-macos-multi-instance).
+
 ## Di RDP / VPS
 - Kalau Anda menutup jendela Remote Desktop, Windows menganggap layar mati dan anti-AFK tidak bisa menekan tombol.
 - Solusinya, jalankan **`tetap-aktif-rdp.bat`** (klik kanan → *Run as administrator*) **sebagai ganti** menutup RDP. Koneksi RDP akan terputus, tetapi sesinya tetap aktif. Untuk masuk lagi, sambungkan RDP seperti biasa.
@@ -63,7 +88,7 @@ Kunci RAM memakai `SetProcessWorkingSetSizeEx` dengan batas keras: Windows tidak
 - Paling cocok di SSD. Di HDD, gunakan batas yang lebih longgar.
 
 ## Keamanan
-- Cookie disimpan terenkripsi dengan **Windows DPAPI** di `%APPDATA%\MultiRBX\accounts.dat`, **di luar folder proyek ini**. File itu hanya bisa dibuka oleh user Windows yang sama di PC yang sama.
+- Di Mac, cookie disimpan di **Keychain**. Di Windows, cookie disimpan terenkripsi dengan **Windows DPAPI** di `%APPDATA%\MultiRBX\accounts.dat`, **di luar folder proyek ini**. File itu hanya bisa dibuka oleh user Windows yang sama di PC yang sama.
 - Aplikasi hanya terhubung ke server resmi Roblox. Tidak ada server lain dan tidak ada telemetri.
 - **Jangan pernah** memberikan cookie atau file `accounts.dat` ke siapa pun.
 - Memakai banyak akun atau AFK otomatis bisa melanggar aturan Roblox atau game. Risiko akun ada di Anda.
@@ -75,5 +100,6 @@ Kunci RAM memakai `SetProcessWorkingSetSizeEx` dengan batas keras: Windows tidak
 | `roblox.py` | Akun, cek cookie, auth ticket, peluncuran, sesi, pembaca log disconnect, grafis/FPS |
 | `ramcap.py` | Kunci RAM per client, pencari batas aman, pengaman otomatis |
 | `winapi.py` | Win32: multi-instance, proses, trim RAM, kunci RAM, statistik page fault, prioritas, jendela latar belakang, input anti-AFK, DPAPI |
+| `macapi.py`, `MultiRBX.command`, `test_mac.py` | Versi macOS: lapisan sistem, peluncur, dan tesnya |
 | `tetap-aktif-rdp.bat` | Menjaga sesi RDP tetap aktif setelah diputus |
 | `test_core.py` | Tes bagian inti |
