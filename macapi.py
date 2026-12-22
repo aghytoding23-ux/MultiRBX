@@ -218,13 +218,32 @@ def windows_of(pids, visible_only=True):
     return out
 
 
+def _set_ax(pid, attribute, value):
+    """Ubah atribut aplikasi lewat Accessibility (hanya berhasil jika sudah diizinkan)."""
+    element = _ax_app(pid)
+    if not element:
+        return False
+    name = _cfstring(None, attribute, 0x08000100)   # UTF-8
+    try:
+        return _ax_set(element, name, _cf_true if value else _cf_false) == 0
+    finally:
+        _release(name)
+        _release(element)
+
+
+def _set_hidden(pid, hidden):
+    """hide/unhide bisa menjawab 'tidak' walaupun permintaannya diterima, jadi jawabannya
+    tidak dipakai; keadaan sebenarnya dibaca dari isHidden (lihat hidden_count)."""
+    with _Pool():
+        _msg(_running_app(pid), "hide" if hidden else "unhide", _bool)
+    _set_ax(pid, b"AXHidden", hidden)
+
+
 def hide_windows(pids):
-    """Sembunyikan client (sama seperti Cmd+H)."""
-    done = []
-    for pid, _ in windows_of(pids):
-        with _Pool():
-            if _msg(_running_app(pid), "hide", _bool):
-                done.append(pid)
+    """Minta client disembunyikan (sama seperti Cmd+H)."""
+    done = [pid for pid, _ in windows_of(pids)]
+    for pid in done:
+        _set_hidden(pid, True)
     return done
 
 
@@ -240,10 +259,9 @@ def hidden_count(pids):
 def show_windows(pids):
     n = 0
     for pid, _ in windows_of(pids, visible_only=False):
-        with _Pool():
-            app = _running_app(pid)
-            if _msg(app, "isHidden", _bool) and _msg(app, "unhide", _bool):
-                n += 1
+        if hidden_count([pid]):
+            _set_hidden(pid, False)
+            n += 1
     return n
 
 
@@ -279,6 +297,7 @@ _ax_set = _sig(AS, "AXUIElementSetAttributeValue", _i32, _p, _p, _p)
 _release = _sig(CF, "CFRelease", None, _p)
 _cfstring = _sig(CF, "CFStringCreateWithCString", _p, _p, ctypes.c_char_p, _u32)
 _cf_true = _p.in_dll(CF, "kCFBooleanTrue")
+_cf_false = _p.in_dll(CF, "kCFBooleanFalse")
 
 
 def idle_seconds():
@@ -316,12 +335,7 @@ def _activate(pid, timeout=1.5):
     permintaan yang sama juga dikirim lewat Accessibility."""
     with _Pool():
         _msg(_running_app(pid), "activateWithOptions:", _bool, (ctypes.c_ulong,), 3)
-    element = _ax_app(pid)
-    if element:
-        name = _cfstring(None, b"AXFrontmost", 0x08000100)   # UTF-8
-        _ax_set(element, name, _cf_true)
-        _release(name)
-        _release(element)
+    _set_ax(pid, b"AXFrontmost", True)
     end = time.time() + timeout
     while time.time() < end:
         if foreground_window() == pid:
@@ -357,8 +371,7 @@ def anti_afk_tap(pid, keys, hold=0.08):
             time.sleep(0.15)
     finally:
         if was_hidden:
-            with _Pool():
-                _msg(_running_app(pid), "hide", _bool)
+            _set_hidden(pid, True)
         if prev and prev != pid:
             _activate(prev, timeout=0.5)
     return "ok" if ok else "blocked"

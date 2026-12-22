@@ -138,7 +138,7 @@ def test_two_clients():
         assert macapi.set_priority(a, 10) and os.getpriority(os.PRIO_PROCESS, a) == 10
         hidden = macapi.hide_windows([a])
         assert hidden == [a], hidden
-        assert wait(lambda: macapi.hidden_count([a]) == 1), "tidak tersembunyi"
+        assert wait(lambda: macapi.hidden_count([a]) == 1), f"tidak tersembunyi (izin Accessibility: {macapi.can_send_keys()})"
         assert macapi.hidden_count([b]) == 0
         if macapi.can_send_keys():
             result = macapi.anti_afk_tap(a, [macapi.KEY_LEFT, macapi.KEY_RIGHT])
@@ -151,6 +151,7 @@ def test_two_clients():
             print("    anti-AFK dilewati: belum ada izin Accessibility")
             assert macapi.anti_afk_tap(a, [macapi.KEY_SPACE]) == "blocked"
         assert macapi.show_windows([a]) == 1
+        assert wait(lambda: macapi.hidden_count([a]) == 0), "tidak tampil lagi"
     finally:
         for p in (a, b):
             if p:
