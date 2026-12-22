@@ -4,8 +4,10 @@ Butuh Xcode Command Line Tools (clang). Tidak menyentuh Roblox atau data MultiRB
 import os
 import shutil
 import subprocess
+import ctypes
 import tempfile
 import time
+import traceback
 
 import macapi
 import roblox
@@ -41,12 +43,26 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
 TMP = tempfile.mkdtemp(prefix="multirbx-test-")
 
 
+_run_loop = macapi._sig(macapi.CF, "CFRunLoopRunInMode", ctypes.c_int32, ctypes.c_void_p,
+                        ctypes.c_double, ctypes.c_bool)
+_mode = ctypes.c_void_p.in_dll(macapi.CF, "kCFRunLoopDefaultMode")
+
+
+def pump(seconds=0.1):
+    """Jalankan run loop sebentar, seperti yang dilakukan tkinter di aplikasi asli.
+    Tanpa ini status aplikasi lain (tersembunyi, di depan) tidak diperbarui."""
+    end = time.time() + seconds
+    while time.time() < end:
+        _run_loop(_mode, 0.02, False)
+        time.sleep(0.01)
+
+
 def wait(cond, seconds=15):
     end = time.time() + seconds
     while time.time() < end:
         if cond():
             return True
-        time.sleep(0.1)
+        pump()
     return False
 
 
@@ -115,12 +131,13 @@ def test_two_clients():
         assert wait(lambda: macapi.windows_of([a])), "client pertama tidak terbuka"
         b = macapi.start_client("roblox-player:dua", 2, settings)
         assert wait(lambda: macapi.windows_of([b])), "client kedua tidak terbuka"
-        assert {a, b} <= set(macapi.list_pids())
-        assert "arg roblox-player:satu" in notes(1) and "arg roblox-player:dua" in notes(2)
+        assert {a, b} <= set(macapi.list_pids()), (a, b, macapi.list_pids())
+        assert "arg roblox-player:satu" in notes(1) and "arg roblox-player:dua" in notes(2), (notes(1), notes(2))
         assert os.path.isfile(os.path.join(macapi.profile_dir(1), "Library", "Roblox",
                                            "GlobalBasicSettings_13.xml"))
         assert macapi.set_priority(a, 10) and os.getpriority(os.PRIO_PROCESS, a) == 10
-        assert macapi.hide_windows([a]) == [a]
+        hidden = macapi.hide_windows([a])
+        assert hidden == [a], hidden
         assert wait(lambda: macapi.hidden_count([a]) == 1), "tidak tersembunyi"
         assert macapi.hidden_count([b]) == 0
         if macapi.can_send_keys():
@@ -168,6 +185,7 @@ if __name__ == "__main__":
             except Exception as e:
                 failed += 1
                 print("FAIL", name, repr(e), flush=True)
+                print(traceback.format_exc(), flush=True)
     shutil.rmtree(TMP, ignore_errors=True)
     print("Semua lulus." if not failed else f"{failed} gagal.")
     raise SystemExit(1 if failed else 0)
