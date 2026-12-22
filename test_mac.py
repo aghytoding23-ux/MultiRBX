@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import ctypes
 import tempfile
+import threading
 import time
 import traceback
 
@@ -64,6 +65,15 @@ def wait(cond, seconds=15):
             return True
         pump()
     return False
+
+
+def in_background(fn, *args):
+    """Seperti di app.py: kerja di thread lain sementara thread utama melayani run loop."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(fn(*args)), daemon=True)
+    t.start()
+    wait(lambda: not t.is_alive(), 20)
+    return out[0] if out else None
 
 
 def notes(uid):
@@ -141,9 +151,11 @@ def test_two_clients():
         assert wait(lambda: macapi.hidden_count([a]) == 1), f"tidak tersembunyi (izin Accessibility: {macapi.can_send_keys()})"
         assert macapi.hidden_count([b]) == 0
         if macapi.can_send_keys():
-            result = macapi.anti_afk_tap(a, [macapi.KEY_LEFT, macapi.KEY_RIGHT])
+            result = in_background(macapi.anti_afk_tap, a, [macapi.KEY_LEFT, macapi.KEY_RIGHT])
             print("    anti-AFK:", result, [n for n in notes(1) if n.startswith("key")])
-            assert result == "ok"
+            front = macapi.foreground_window()
+            assert result == "ok", (result, a, b, front, front and macapi._path_of(front),
+                                    in_background(macapi._activate, a, 5))
             assert wait(lambda: "key 123" in notes(1) and "key 124" in notes(1), 3)
             assert not any(n.startswith("key") for n in notes(2))
             assert wait(lambda: macapi.hidden_count([a]) == 1), "tidak disembunyikan lagi"
