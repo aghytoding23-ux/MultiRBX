@@ -1,5 +1,9 @@
 # MultiRBX — Multi Akun Roblox + Hemat RAM
 
+[![Tes](https://github.com/aghytoding23-ux/MultiRBX/actions/workflows/test.yml/badge.svg)](https://github.com/aghytoding23-ux/MultiRBX/actions/workflows/test.yml)
+
+> 🍎 **Baru: versi macOS (eksperimental) sudah tersedia.** [Cara memasang di Mac](#macos-eksperimental)
+
 Aplikasi kecil untuk **Windows** dan **macOS (eksperimental, [lihat di bawah](#macos-eksperimental))** (Python murni, tanpa library tambahan) untuk menjalankan banyak akun Roblox dengan ringan:
 
 - **Membuka banyak Roblox sekaligus** (multi-instance), bahkan jika satu Roblox sudah terbuka dari website.
@@ -43,7 +47,7 @@ py test_core.py
 - Ban, atau akun yang dibuka di perangkat lain, **tidak** disambung ulang. Begitu juga cookie yang sudah kedaluwarsa.
 
 ## macOS (eksperimental)
-Versi Mac belum diuji dengan Roblox dan akun sungguhan. Laporkan masalah lewat Issues.
+Versi Mac diuji otomatis di macOS 15 memakai Roblox tiruan (dua client sekaligus, sembunyikan jendela, anti-AFK, Keychain). **Belum diuji dengan Roblox dan akun sungguhan**, jadi mulailah dari satu atau dua akun. Laporkan masalah lewat Issues.
 
 **Memasang:**
 1. Instal Roblox dari roblox.com, lalu buka sekali.
