@@ -4,11 +4,23 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python3 test_mac.py
+      - name: Tes macOS
+        shell: bash
+        run: |
+          set +e
+          python3 -u test_mac.py 2>&1 | tee hasil.txt
+          code=${PIPESTATUS[0]}
+          # tampilkan hasil di halaman ringkasan
+          echo "::notice title=Hasil ${{ matrix.os }}::$(tail -n 40 hasil.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $code
